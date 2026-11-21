@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planisphère carré — prototype shader</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b1730;color:#fff;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;cursor:grab;touch-action:none}
+canvas.rot{cursor:move}
+.panel{position:fixed;top:10px;left:10px;background:rgba(8,20,45,.82);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-width:270px}
+.panel b{font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:5px}
+button{font:inherit;border:0;border-radius:7px;padding:6px 10px;background:#22355a;color:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#fff;color:#0b1a33}
+button:focus-visible,input:focus-visible{outline:2px solid #ff3d7f;outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;cursor:pointer}
+small{color:#a9b7cf}
+#hud{position:fixed;left:10px;bottom:10px;background:rgba(8,20,45,.82);border-radius:7px;padding:5px 9px;font-variant-numeric:tabular-nums}
+#err{position:fixed;inset:0;display:none;place-items:center;padding:30px;text-align:center;background:#0b1730}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="Planisphère carré, rendu par shader"></canvas>
+<div class="panel">
+  <b>Prototype shader · Peirce inverse par pixel</b>
+  <div class="row" role="group" aria-label="Mode">
+    <button id="mPan" aria-pressed="true">Déplacer le cadre</button>
+    <button id="mRot" aria-pressed="false">Tourner la Terre</button>
+  </div>
+  <div class="row" id="presets"></div>
+  <div class="row">
+    <label><input type="checkbox" id="oGrat" checked> Graticule</label>
+    <label><input type="checkbox" id="oEq" checked> Équateur</label>
+    <label><input type="checkbox" id="oSeam"> Raccords</label>
+    <label><input type="checkbox" id="oTis"> Tissot</label>
+    <label><input type="checkbox" id="oSing"> Singularités</label>
+  </div>
+  <small>Molette : zoom · Double-clic : recentrer le carré · Maj + glisser : tourner</small>
+</div>
+<div id="hud">Chargement…</div>
+<div id="err"></div>
+
+<script type="module">
+import {geoEquirectangular, geoPath} from "https://cdn.jsdelivr.net/npm/d3-geo@3/+esm";
+import {feature, mesh} from "https://cdn.jsdelivr.net/npm/topojson-client@3/+esm";
+
+const $ = id => document.getElementById(id);
+const fail = msg => { const e = $('err'); e.style.display = 'grid'; e.textContent = msg; throw new Error(msg); };
+
+// ---------- Maths : cn(w | m = 1/2) ----------
+// Peirce : z = cn(w), z = projection stéréographique (depuis le pôle opposé) du point de la sphère.
+// Carré = [0,2K] x [-K,K] : centre (K,0) -> z = 0 (pôle du repère carte), coins -> z = infini.
+// cn est doublement périodique : le pavage infini du plan est la fonction elle-même.
+const K = 1.8540746773013719;
+const N_AGM = 4;
+const AGM = (() => { // échelle de Landen descendante pour m = 1/2 (A&S 16.4)
+  let a = 1, b = Math.SQRT1_2; const ratio = [];
+  for (let i = 0; i < N_AGM; i++) { const a1 = (a + b) / 2, c1 = (a - b) / 2; b = Math.sqrt(a * b); a = a1; ratio.push(c1 / a1); }
+  return {phi0: 2 ** N_AGM * a, ratio};
+})();
+function ell(u) { // sn, cn, dn réels, m = 1/2
+  let phi = AGM.phi0 * u;
+  for (let i = N_AGM - 1; i >= 0; i--) phi = (phi + Math.asin(AGM.ratio[i] * Math.sin(phi))) / 2;
+  const s = Math.sin(phi);
+  return [s, Math.cos(phi), Math.sqrt(1 - .5 * s * s)];
+}
+// plan (x,y) -> vecteur unitaire dans le repère carte
+function planeToSphere(x, y) {
+  const [s, c, d] = ell(x), [s1, c1, d1] = ell(y);
+  const nx = c * c1, ny = -s * d * s1 * d1, D = c1 * c1 + .5 * s * s * s1 * s1; // cn(x+iy) = (nx + i ny)/D
+  const n2 = nx * nx + ny * ny, q = D * D + n2 || 1e-300;
+  return [2 * nx * D / q, 2 * ny * D / q, (D * D - n2) / q];
+}
+
+// ---------- Algèbre 3x3 (colonnes) ----------
+const mul = (A, B) => { const C = new Array(9); for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) C[c * 3 + r] = A[r] * B[c * 3] + A[3 + r] * B[c * 3 + 1] + A[6 + r] * B[c * 3 + 2]; return C; };
+const app = (A, v) => [A[0] * v[0] + A[3] * v[1] + A[6] * v[2], A[1] * v[0] + A[4] * v[1] + A[7] * v[2], A[2] * v[0] + A[5] * v[1] + A[8] * v[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+function rotFromTo(a, b) { // rotation minimale envoyant a sur b (Rodrigues)
+  const v = cross(a, b), c = dot(a, b), k = 1 / (1 + c);
+  if (!isFinite(k)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  return [c + k * v[0] * v[0], v[2] + k * v[0] * v[1], -v[1] + k * v[0] * v[2],
+          -v[2] + k * v[0] * v[1], c + k * v[1] * v[1], v[0] + k * v[1] * v[2],
+          v[1] + k * v[0] * v[2], -v[0] + k * v[1] * v[2], c + k * v[2] * v[2]];
+}
+function orthonormalize(R) { // évite la dérive numérique après beaucoup de rotations
+  const x = norm([R[0], R[1], R[2]]); let y = [R[3], R[4], R[5]];
+  const p = dot(x, y); y = norm(y.map((v, i) => v - p * x[i]));
+  return [...x, ...y, ...cross(x, y)];
+}
+const rad = Math.PI / 180;
+// Vue du poster : pôle Nord au centre, les 4 points singuliers à 20°O, 70°E, 160°E, 110°O (en mer)
+const rotZ = t => [Math.cos(t), Math.sin(t), 0, -Math.sin(t), Math.cos(t), 0, 0, 0, 1];
+const R_NORTH = rotZ(-110 * rad);
+// Carré recentré sur (lon, lat), nord vers le haut. Écran droite = -x carte, écran haut = -y carte.
+function rotCentered(lon, lat) {
+  const l = lon * rad, p = lat * rad;
+  const g = [Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p)];
+  const e = [-Math.sin(l), Math.cos(l), 0], n = cross(g, e);
+  return [-e[0], -e[1], -e[2], -n[0], -n[1], -n[2], ...g];
+}
+
+// ---------- WebGL ----------
+const cv = $('gl');
+const gl = cv.getContext('webgl2', {antialias: false, alpha: false});
+if (!gl) fail("WebGL2 indisponible dans ce navigateur.");
+
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes, uCenter;
+uniform float uScale;
+uniform mat3 uRot;
+uniform sampler2D uTex;
+uniform vec4 uOpt;   // graticule, équateur, raccords, tissot
+uniform float uSing;
+out vec4 o;
+const float K = ${K};
+const float PI = 3.141592653589793;
+const float PHI0 = ${AGM.phi0};
+const float RATIO[${N_AGM}] = float[${N_AGM}](${AGM.ratio.map(r => r.toExponential(12)).join(',')});
+void ell(float u, out float s, out float c, out float d){
+  float phi = PHI0 * u;
+  for (int i = ${N_AGM - 1}; i >= 0; i--) phi = .5 * (phi + asin(RATIO[i] * sin(phi)));
+  s = sin(phi); c = cos(phi); d = sqrt(1. - .5 * s * s);
+}
+void main(){
+  vec2 w = uCenter + (gl_FragCoord.xy - .5 * uRes) * uScale;
+  float s, c, d, s1, c1, d1;
+  ell(mod(w.x, 4. * K), s, c, d);
+  ell(mod(w.y, 4. * K), s1, c1, d1);
+  // z = cn(w) = N / D, puis stéréographique inverse sans division par zéro aux pôles
+  vec2 N = vec2(c * c1, -s * d * s1 * d1);
+  float D = c1 * c1 + .5 * s * s * s1 * s1;
+  float n2 = dot(N, N), D2 = D * D;
+  vec3 g = uRot * (vec3(2. * N * D, D2 - n2) / max(D2 + n2, 1e-30));
+  float lon = atan(g.y, g.x), lat = asin(clamp(g.z, -1., 1.));
+
+  // texture équirectangulaire ; gradients choisis hors de la couture de l'antiméridien
+  vec2 uv = vec2(lon / (2. * PI) + .5, .5 - lat / PI);
+  vec2 uvB = vec2(fract(uv.x + .5) - .5, uv.y);
+  vec2 dx = dFdx(uv), dy = dFdy(uv), dxB = dFdx(uvB), dyB = dFdy(uvB);
+  if (dot(dxB, dxB) + dot(dyB, dyB) < dot(dx, dx) + dot(dy, dy)) { dx = dxB; dy = dyB; }
+  vec3 col = textureGrad(uTex, uv, dx, dy).rgb;
+
+  float lonD = degrees(lon), latD = degrees(lat);
+  float fLon = 360. * (abs(dx.x) + abs(dy.x)), fLat = 180. * (abs(dx.y) + abs(dy.y));
+  if (uOpt.x > .5) {
+    float step = 15.;
+    float a = 1. - smoothstep(0., 1.5 * fLat, abs(fract(latD / step + .5) - .5) * step);
+    float b = 1. - smoothstep(0., 1.5 * fLon, abs(fract(lonD / step + .5) - .5) * step);
+    b *= 1. - smoothstep(80., 86., abs(latD));
+    col = mix(col, vec3(1.), .22 * max(a, b));
+  }
+  if (uOpt.w > .5) { // indicatrices de Tissot : cercles de 4° tous les 30°
+    float cl = radians(clamp(floor(latD / 30.) * 30. + 15., -75., 75.));
+    float co = radians(floor(lonD / 30. + .5) * 30.);
+    float ang = degrees(acos(clamp(dot(g, vec3(cos(cl) * cos(co), cos(cl) * sin(co), sin(cl))), -1., 1.)));
+    float fw = max(fLat, 1e-6);
+    col = mix(col, vec3(1., .24, .5), .45 * (1. - smoothstep(4. - fw, 4. + fw, ang)));
+    col = mix(col, vec3(1., .24, .5), 1. - smoothstep(0., 1.5 * fw, abs(ang - 4.)));
+  }
+  if (uOpt.y > .5) col = mix(col, vec3(1.), .85 * (1. - smoothstep(fLat, 2.5 * fLat, abs(latD))));
+  vec2 t = mod(w + vec2(0., K), 2. * K);          // coordonnées dans le carré courant
+  if (uOpt.z > .5) {
+    vec2 e = min(t, 2. * K - t) / uScale;         // distance aux bords, en pixels
+    col = mix(col, vec3(1.), .7 * (1. - smoothstep(.5, 1.5, min(e.x, e.y))));
+  }
+  if (uSing > .5) {                               // milieux des bords : w = (0,0) et (K,K) mod 2K
+    vec2 q = mod(w, 2. * K), q2 = mod(w + K, 2. * K);
+    float r = min(length(min(q, 2. * K - q)), length(min(q2, 2. * K - q2)));
+    col = mix(col, vec3(1., .24, .5), .9 * (1. - smoothstep(0., .07 * K, r)));
+  }
+  o = vec4(col, 1.);
+}`;
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail('Shader : ' + gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) fail('Link : ' + gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const U = Object.fromEntries(['uRes', 'uCenter', 'uScale', 'uRot', 'uTex', 'uOpt', 'uSing'].map(n => [n, gl.getUniformLocation(prog, n)]));
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); // un seul triangle couvrant l'écran
+const loc = gl.getAttribLocation(prog, 'p');
+gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+// ---------- Texture : fond du monde dessiné en équirectangulaire ----------
+async function buildTexture() {
+  const topo = await (await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json')).json();
+  const TW = Math.min(8192, gl.getParameter(gl.MAX_TEXTURE_SIZE)), TH = TW / 2;
+  const c = document.createElement('canvas'); c.width = TW; c.height = TH;
+  const ctx = c.getContext('2d');
+  const path = geoPath(geoEquirectangular().fitSize([TW, TH], {type: 'Sphere'}), ctx);
+  const lw = TW / 4096;
+  ctx.fillStyle = '#1f5aa6'; ctx.fillRect(0, 0, TW, TH);
+  ctx.beginPath(); path(feature(topo, topo.objects.land)); ctx.fillStyle = '#f1dfb4'; ctx.fill();
+  ctx.beginPath(); path(mesh(topo, topo.objects.countries, (a, b) => a !== b)); ctx.strokeStyle = 'rgba(120,80,30,.6)'; ctx.lineWidth = lw; ctx.stroke();
+  ctx.beginPath(); path(mesh(topo, topo.objects.countries, (a, b) => a === b)); ctx.strokeStyle = 'rgba(60,40,10,.5)'; ctx.lineWidth = lw; ctx.stroke();
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (ext) gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+}
+
+// ---------- État de la vue ----------
+let W = 0, H = 0, dpr = 1;
+let cx = K, cy = 0, scale = 1;     // centre de la vue (unités du plan) et unités par pixel CSS
+let R = R_NORTH.slice();           // repère carte -> repère géographique
+let mode = 'pan', ready = false, dirty = false, cursor = null;
+const opt = {grat: true, eq: true, seam: false, tis: false, sing: false};
+const fitScale = () => 2 * K / (Math.min(W, H) * .92);
+
+function reduce() { // ramène le centre dans une maille du réseau de périodes (4K,0), (2K,2K)
+  const n = Math.floor(cy / (2 * K)); cy -= 2 * K * n; cx -= 2 * K * n;
+  cx -= 4 * K * Math.floor(cx / (4 * K));
+}
+const toPlane = (sx, sy) => [cx + (sx - W / 2) * scale, cy - (sy - H / 2) * scale];
+function toGeo(sx, sy) { const g = app(R, planeToSphere(...toPlane(sx, sy))); return [Math.atan2(g[1], g[0]) / rad, Math.asin(Math.max(-1, Math.min(1, g[2]))) / rad]; }
+const fmt = (v, p, n) => `${Math.abs(v).toFixed(2)}° ${v >= 0 ? p : n}`;
+
+function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(draw); } }
+function draw() {
+  dirty = false; if (!ready) return;
+  reduce();
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.uniform2f(U.uRes, cv.width, cv.height);
+  gl.uniform2f(U.uCenter, cx, cy);
+  gl.uniform1f(U.uScale, scale / dpr);
+  gl.uniformMatrix3fv(U.uRot, false, R);
+  gl.uniform4f(U.uOpt, +opt.grat, +opt.eq, +opt.seam, +opt.tis);
+  gl.uniform1f(U.uSing, +opt.sing);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const [lo, la] = cursor ? toGeo(...cursor) : toGeo(W / 2, H / 2);
+  $('hud').textContent = `${cursor ? 'Curseur' : 'Centre'} : ${fmt(la, 'N', 'S')} · ${fmt(lo, 'E', 'O')} · zoom ×${(fitScale() / scale).toFixed(1)}`;
+}
+function resize() {
+  W = cv.clientWidth; H = cv.clientHeight; dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); invalidate();
+}
+
+// ---------- Interactions ----------
+const ptrs = new Map(); let pinch = 0;
+function zoomAt(sx, sy, f) {
+  const [px, py] = toPlane(sx, sy);
+  scale = Math.max(fitScale() / 400, Math.min(fitScale() * 8, scale * f));
+  cx = px - (sx - W / 2) * scale; cy = py + (sy - H / 2) * scale; invalidate();
+}
+cv.addEventListener('pointerdown', ev => { cv.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, [ev.clientX, ev.clientY]); pinch = 0; });
+cv.addEventListener('pointermove', ev => {
+  cursor = [ev.clientX, ev.clientY];
+  const prev = ptrs.get(ev.pointerId);
+  if (!prev) { invalidate(); return; }
+  ptrs.set(ev.pointerId, cursor);
+  if (ptrs.size === 2) { // pincement
+    const [a, b] = [...ptrs.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pinch / dist);
+    pinch = dist; return;
+  }
+  if (mode === 'rot' || ev.shiftKey) {
+    // le point géographique saisi reste sous le curseur : R' = R · Q, avec Q(nouveau) = ancien
+    R = orthonormalize(mul(R, rotFromTo(planeToSphere(...toPlane(...cursor)), planeToSphere(...toPlane(...prev)))));
+  } else { cx -= (cursor[0] - prev[0]) * scale; cy += (cursor[1] - prev[1]) * scale; }
+  invalidate();
+});
+const up = ev => { ptrs.delete(ev.pointerId); pinch = 0; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('pointerleave', () => { cursor = null; invalidate(); });
+cv.addEventListener('wheel', ev => { ev.preventDefault(); zoomAt(ev.clientX, ev.clientY, Math.exp(ev.deltaY * .0015)); }, {passive: false});
+cv.addEventListener('dblclick', ev => { const [lo, la] = toGeo(ev.clientX, ev.clientY); R = rotCentered(lo, la); cx = K; cy = 0; invalidate(); });
+
+function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mRot').setAttribute('aria-pressed', m === 'rot'); cv.classList.toggle('rot', m === 'rot'); }
+$('mPan').onclick = () => setMode('pan'); $('mRot').onclick = () => setMode('rot');
+for (const [k, id] of [['grat', 'oGrat'], ['eq', 'oEq'], ['seam', 'oSeam'], ['tis', 'oTis'], ['sing', 'oSing']])
+  $(id).addEventListener('change', ev => { opt[k] = ev.target.checked; invalidate(); });
+const PRESETS = [
+  ['Recto · Nord', () => { R = R_NORTH.slice(); cx = K; cy = 0; }],
+  ['Verso · Sud', () => { R = R_NORTH.slice(); cx = 0; cy = K; }],   // même Terre, cadre glissé sur un coin
+  ['Afrique', () => { R = rotCentered(20, 4); cx = K; cy = 0; }],
+  ['Pacifique', () => { R = rotCentered(-160, 0); cx = K; cy = 0; }],
+  ['Paris', () => { R = rotCentered(2.35, 48.85); cx = K; cy = 0; }]
+];
+PRESETS.forEach(([name, fn]) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { fn(); scale = fitScale(); invalidate(); }; $('presets').append(b); });
+
+window.__pq = {planeToSphere, ell, K, toGeo, state: () => ({cx, cy, scale, R})}; // débogage
+
+resize(); scale = fitScale();
+new ResizeObserver(resize).observe(cv);
+buildTexture().then(() => { ready = true; invalidate(); }).catch(e => fail('Données : ' + e.message));
+</script>
+</body>
+</html>

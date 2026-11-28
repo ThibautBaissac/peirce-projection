@@ -1,11 +1,7 @@
-<main>
-  <h1>Planisphère carré interactif</h1>
-</main>
+<script lang="ts">
+  import ControlPanel from './lib/ControlPanel.svelte'
+  import MapCanvas from './lib/MapCanvas.svelte'
+</script>
 
-<style>
-  main {
-    display: grid;
-    place-items: center;
-    height: 100%;
-  }
-</style>
+<MapCanvas />
+<ControlPanel />

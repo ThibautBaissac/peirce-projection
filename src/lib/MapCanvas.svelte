@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { buildCountries, findCountry, type Country } from './geo/countries'
+  import { loadWorld } from './geo/world'
   import { K, planeToSphere } from './peirce/elliptic'
   import { apply, multiply, orthonormalize, rotationFromTo, vectorToLonLat } from './peirce/mat3'
   import { drawBasemap } from './render/basemap'
@@ -12,6 +14,8 @@
   let ready = $state(false)
   let error = $state('')
   let cursor = $state.raw<[number, number] | null>(null)
+  let countries = $state.raw<Country[]>([])
+  let dragging = $state(false)
 
   /** Plane units per CSS pixel when one square fits the viewport. */
   const fit = $derived((2 * K) / (Math.min(width, height) * 0.92 || 1))
@@ -26,9 +30,11 @@
 
   const degrees = (v: number, positive: string, negative: string) =>
     `${Math.abs(v).toFixed(2).replace('.', ',')}° ${v >= 0 ? positive : negative}`
+  const cursorLonLat = $derived(cursor && toLonLat(...cursor))
+  const hovered = $derived(cursorLonLat && !dragging ? findCountry(countries, ...cursorLonLat) : undefined)
   const hud = $derived.by(() => {
     if (!ready) return 'Chargement…'
-    const [lon, lat] = cursor ? toLonLat(...cursor) : toLonLat(width / 2, height / 2)
+    const [lon, lat] = cursorLonLat ?? toLonLat(width / 2, height / 2)
     const zoom = map.zoom.toFixed(1).replace('.', ',')
     return `${cursor ? 'Curseur' : 'Centre'} : ${degrees(lat, 'N', 'S')} · ${degrees(lon, 'E', 'O')} · zoom ×${zoom}`
   })
@@ -42,10 +48,11 @@
       return
     }
     const r = renderer
-    drawBasemap(r.maxTextureSize).then(
-      (basemap) => {
+    loadWorld().then(
+      (world) => {
         if (disposed) return
-        r.setBasemap(basemap)
+        r.setBasemap(drawBasemap(world, r.maxTextureSize))
+        countries = buildCountries(world)
         ready = true
       },
       (e: Error) => (error = e.message),
@@ -89,6 +96,7 @@
     canvas.setPointerCapture(ev.pointerId)
     pointers.set(ev.pointerId, [ev.offsetX, ev.offsetY])
     pinchDistance = 0
+    dragging = true
   }
 
   function onpointermove(ev: PointerEvent) {
@@ -116,6 +124,7 @@
   function onpointerup(ev: PointerEvent) {
     pointers.delete(ev.pointerId)
     pinchDistance = 0
+    dragging = pointers.size > 0
   }
 
   function onwheel(ev: WheelEvent) {
@@ -140,6 +149,11 @@
   {onwheel}
   {ondblclick}
 ></canvas>
+{#if cursor && !dragging && ready}
+  <div class="tip" style:left="{Math.min(cursor[0] + 14, width - 180)}px" style:top="{Math.max(6, cursor[1] - 40)}px">
+    {hovered?.name ?? 'Océan'}
+  </div>
+{/if}
 <output class="hud">{hud}</output>
 {#if error}
   <p class="error" role="alert">{error}</p>
@@ -167,6 +181,15 @@
     border-radius: 7px;
     background: rgba(8, 20, 45, 0.82);
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .tip {
+    position: fixed;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: rgba(8, 20, 45, 0.88);
+    font-weight: 600;
+    white-space: nowrap;
     pointer-events: none;
   }
   .error {

@@ -1,9 +1,6 @@
 import { geoEquirectangular, geoPath } from 'd3-geo'
 import { feature, mesh } from 'topojson-client'
-import type { GeometryCollection, Topology } from 'topojson-specification'
-import worldUrl from 'world-atlas/countries-50m.json?url'
-
-type World = Topology<{ countries: GeometryCollection; land: GeometryCollection }>
+import type { World } from '../geo/countries'
 
 const SEA = '#1f5aa6'
 const LAND = '#f1dfb4'
@@ -12,11 +9,7 @@ const LAND = '#f1dfb4'
  * Placeholder basemap: flat land and borders drawn in equirectangular, 2:1.
  * To be replaced by a relief raster; vectors will then move to an overlay.
  */
-export async function drawBasemap(width: number): Promise<HTMLCanvasElement> {
-  const response = await fetch(worldUrl)
-  if (!response.ok) throw new Error(`Fond de carte : HTTP ${response.status}`)
-  const world = (await response.json()) as World
-
+export function drawBasemap(world: World, width: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = width / 2

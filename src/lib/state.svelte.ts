@@ -2,6 +2,7 @@ import { K, reduceToCell } from './peirce/elliptic'
 import type { Mat3 } from './peirce/mat3'
 import { NORTH_VIEW, centeredView } from './peirce/view'
 import type { Layers } from './render/renderer'
+import type { SharedView } from './url'
 
 export type Mode = 'pan' | 'rotate'
 
@@ -19,6 +20,25 @@ class MapState {
   mode = $state<Mode>('pan')
   labels = $state(true)
   layers = $state<Layers>({ graticule: true, equator: true, seams: false, tissot: false, singular: false })
+
+  /** The part of the state worth sharing in a link. */
+  get shared(): SharedView {
+    return {
+      rotation: this.rotation,
+      center: this.center,
+      zoom: this.zoom,
+      layers: { ...this.layers },
+      labels: this.labels,
+    }
+  }
+
+  restore(view: Partial<SharedView>) {
+    if (view.rotation) this.rotation = view.rotation
+    if (view.center) this.center = reduceToCell(...view.center)
+    if (view.zoom) this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom))
+    if (view.layers) this.layers = view.layers
+    if (view.labels !== undefined) this.labels = view.labels
+  }
 
   moveTo(x: number, y: number) {
     this.center = reduceToCell(x, y)

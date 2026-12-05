@@ -36,6 +36,9 @@ export const apply = (m: Mat3, v: Vec3): Vec3 => [
   m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
 ]
 
+/** Inverse of a rotation. */
+export const transpose = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
+
 /** Rotation about the z axis by `degrees`. */
 export function rotationZ(degrees: number): Mat3 {
   const c = Math.cos(degrees * RAD)

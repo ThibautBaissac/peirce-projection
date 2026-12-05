@@ -62,6 +62,7 @@
       {#each LAYERS as [key, label] (key)}
         <label><input type="checkbox" bind:checked={map.layers[key]} /> {label}</label>
       {/each}
+      <label><input type="checkbox" bind:checked={map.labels} /> Noms des pays</label>
     </div>
   </section>
 

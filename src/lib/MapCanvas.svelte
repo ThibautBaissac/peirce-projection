@@ -4,10 +4,12 @@
   import { K, planeToSphere } from './peirce/elliptic'
   import { apply, multiply, orthonormalize, rotationFromTo, vectorToLonLat } from './peirce/mat3'
   import { drawBasemap } from './render/basemap'
+  import { drawLabels, placeLabels } from './render/labels'
   import { createRenderer, type Renderer } from './render/renderer'
   import { MAX_ZOOM, MIN_ZOOM, map } from './state.svelte'
 
   let canvas: HTMLCanvasElement
+  let overlay: HTMLCanvasElement
   let renderer: Renderer | undefined
   let width = $state(0)
   let height = $state(0)
@@ -27,6 +29,8 @@
   ]
   const toMapFrame = (sx: number, sy: number) => planeToSphere(...toPlane(sx, sy))
   const toLonLat = (sx: number, sy: number) => vectorToLonLat(apply(map.rotation, toMapFrame(sx, sy)))
+
+  const labels = $derived(map.labels ? placeLabels(countries, map.rotation) : [])
 
   const degrees = (v: number, positive: string, negative: string) =>
     `${Math.abs(v).toFixed(2).replace('.', ',')}° ${v >= 0 ? positive : negative}`
@@ -74,9 +78,17 @@
   $effect(() => {
     if (!ready || !width || !height) return
     const frame = { center: map.center, scale, rotation: map.rotation, layers: $state.snapshot(map.layers) }
+    const placed = labels
+    const size = { width, height }
     const id = requestAnimationFrame(() => {
-      renderer?.resize()
-      renderer?.render(frame)
+      if (!renderer) return
+      const dpr = renderer.resize()
+      renderer.render(frame)
+      if (overlay.width !== canvas.width || overlay.height !== canvas.height) {
+        overlay.width = canvas.width
+        overlay.height = canvas.height
+      }
+      drawLabels(overlay.getContext('2d')!, placed, { center: frame.center, scale: frame.scale, dpr, ...size })
     })
     return () => cancelAnimationFrame(id)
   })
@@ -149,6 +161,7 @@
   {onwheel}
   {ondblclick}
 ></canvas>
+<canvas bind:this={overlay} class="overlay" aria-hidden="true"></canvas>
 {#if cursor && !dragging && ready}
   <div class="tip" style:left="{Math.min(cursor[0] + 14, width - 180)}px" style:top="{Math.max(6, cursor[1] - 40)}px">
     {hovered?.name ?? 'Océan'}
@@ -181,6 +194,12 @@
     border-radius: 7px;
     background: rgba(8, 20, 45, 0.82);
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    cursor: auto;
     pointer-events: none;
   }
   .tip {

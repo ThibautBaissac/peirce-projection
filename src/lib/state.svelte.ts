@@ -17,6 +17,7 @@ class MapState {
   zoom = $state(1)
   rotation = $state.raw<Mat3>(NORTH_VIEW)
   mode = $state<Mode>('pan')
+  labels = $state(true)
   layers = $state<Layers>({ graticule: true, equator: true, seams: false, tissot: false, singular: false })
 
   moveTo(x: number, y: number) {

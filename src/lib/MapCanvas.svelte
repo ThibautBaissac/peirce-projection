@@ -3,7 +3,7 @@
   import { loadWorld } from './geo/world'
   import { K, planeToSphere } from './peirce/elliptic'
   import { apply, multiply, orthonormalize, rotationFromTo, vectorToLonLat } from './peirce/mat3'
-  import { drawBasemap } from './render/basemap'
+  import { drawBasemap, loadRelief } from './render/basemap'
   import { drawLabels, placeLabels } from './render/labels'
   import { createRenderer, type Renderer } from './render/renderer'
   import { MAX_ZOOM, MIN_ZOOM, map } from './state.svelte'
@@ -52,10 +52,11 @@
       return
     }
     const r = renderer
-    loadWorld().then(
-      (world) => {
+    Promise.all([loadWorld(), loadRelief()]).then(
+      ([world, relief]) => {
         if (disposed) return
-        r.setBasemap(drawBasemap(world, r.maxTextureSize))
+        r.setBasemap(drawBasemap(world, r.maxTextureSize, relief))
+        relief?.close()
         countries = buildCountries(world)
         ready = true
       },

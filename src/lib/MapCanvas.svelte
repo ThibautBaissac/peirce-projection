@@ -1,6 +1,7 @@
 <script lang="ts">
   import { buildCountries, findCountry, type Country } from './geo/countries'
   import { buildLines, type LineSet } from './geo/lines'
+  import { OCEANS } from './geo/oceans'
   import { loadWorld } from './geo/world'
   import { K, planeToSphere } from './peirce/elliptic'
   import { apply, multiply, orthonormalize, rotationFromTo, vectorToLonLat } from './peirce/mat3'
@@ -49,7 +50,7 @@
     return () => clearTimeout(timer)
   })
 
-  const labels = $derived(map.labels ? placeLabels(countries, map.rotation) : [])
+  const labels = $derived(map.labels ? placeLabels(OCEANS, countries, map.rotation) : [])
 
   const degrees = (v: number, positive: string, negative: string) =>
     `${Math.abs(v).toFixed(2).replace('.', ',')}° ${v >= 0 ? positive : negative}`

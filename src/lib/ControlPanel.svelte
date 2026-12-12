@@ -63,7 +63,7 @@
         <label><input type="checkbox" bind:checked={map.layers[key]} /> {label}</label>
       {/each}
       <label><input type="checkbox" bind:checked={map.borders} /> Frontières</label>
-      <label><input type="checkbox" bind:checked={map.labels} /> Noms des pays</label>
+      <label><input type="checkbox" bind:checked={map.labels} /> Noms</label>
     </div>
   </section>
 

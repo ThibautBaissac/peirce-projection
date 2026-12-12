@@ -1,13 +1,17 @@
 import type { Country } from '../geo/countries'
+import type { Ocean } from '../geo/oceans'
 import { planeToSphere } from '../peirce/elliptic'
 import { imagesInRect, sphereToPlane } from '../peirce/forward'
-import { apply, dot, transpose, type Mat3 } from '../peirce/mat3'
+import { apply, dot, transpose, type Mat3, type Vec3 } from '../peirce/mat3'
+
+type Kind = 'ocean' | 'country'
 
 export interface PlacedLabel {
-  text: string
+  kind: Kind
+  lines: string[]
   /** One plane image of the anchor; the others follow from the tiling. */
   plane: [number, number]
-  /** Rough extent of the country around its anchor, in plane units. */
+  /** Rough extent of the feature around its anchor, in plane units. */
   extent: number
 }
 
@@ -21,32 +25,72 @@ export interface LabelView {
   dpr: number
 }
 
-const MIN_EXTENT_PX = 30
+interface Style {
+  /** Smallest on-screen extent, in pixels, at which the label shows. */
+  minExtent: number
+  /** Font size as a fraction of the on-screen extent, then clamped. */
+  sizeRatio: number
+  minSize: number
+  maxSize: number
+  weight: number
+  /** Letter spacing, in em. */
+  spacing: number
+  ink: string
+  halo: string
+}
+
+const STYLES: Record<Kind, Style> = {
+  // Wide, light and spaced out, like the poster: reads as water, not as a place.
+  ocean: {
+    minExtent: 110,
+    sizeRatio: 0.075,
+    minSize: 11,
+    maxSize: 26,
+    weight: 400,
+    spacing: 0.32,
+    ink: 'rgba(255, 255, 255, .92)',
+    halo: 'rgba(30, 80, 140, .45)',
+  },
+  country: {
+    minExtent: 30,
+    sizeRatio: 0.11,
+    minSize: 10,
+    maxSize: 22,
+    weight: 600,
+    spacing: 0,
+    ink: '#0b1a33',
+    halo: 'rgba(255, 255, 255, .8)',
+  },
+}
+
 const MARGIN_PX = 4
-const INK = '#0b1a33'
-const HALO = 'rgba(255, 255, 255, .8)'
+const LINE_HEIGHT = 1.25
 
 /**
  * Projects every label anchor for a given orientation of the Earth.
  * Depends on the rotation only: panning and zooming reuse the result.
- * Keeps the order of `countries`, which is the drawing priority.
+ * Oceans come first, then countries in the order given, which is the drawing priority.
  */
-export function placeLabels(countries: Country[], rotation: Mat3): PlacedLabel[] {
+export function placeLabels(oceans: Ocean[], countries: Country[], rotation: Mat3): PlacedLabel[] {
   const toMapFrame = transpose(rotation)
   const step = 1e-4
-  return countries.map(({ name, anchor, area }) => {
+  const place = (kind: Kind, lines: string[], anchor: Vec3, radians: number): PlacedLabel => {
     const plane = sphereToPlane(apply(toMapFrame, anchor))
     const here = planeToSphere(plane[0], plane[1])
     const there = planeToSphere(plane[0] + step, plane[1])
     // Conformal map: the local scale is the same in every direction.
     const radiansPerUnit = Math.acos(Math.min(1, dot(here, there))) / step
-    return { text: name.toUpperCase(), plane, extent: Math.sqrt(area) / Math.max(radiansPerUnit, 1e-6) }
-  })
+    return { kind, lines, plane, extent: radians / Math.max(radiansPerUnit, 1e-6) }
+  }
+  return [
+    ...oceans.map(({ name, anchor, extent }) => place('ocean', name.map((line) => line.toUpperCase()), anchor, extent)),
+    ...countries.map(({ name, anchor, area }) => place('country', [name.toUpperCase()], anchor, Math.sqrt(area))),
+  ]
 }
 
 /**
  * Draws upright labels over what the context already holds, on every visible image of
- * each country, largest countries first.
+ * each feature, in the order given. A label that would overlap an earlier one is skipped.
  */
 export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[], view: LabelView): void {
   const { center, scale, width, height, dpr } = view
@@ -54,30 +98,36 @@ export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[],
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'
-  ctx.fillStyle = INK
-  ctx.strokeStyle = HALO
 
   const halfW = (width / 2) * scale
   const halfH = (height / 2) * scale
   const taken: number[] = [] // flat [left, top, right, bottom, ...]
 
-  for (const { text, plane, extent } of labels) {
+  for (const { kind, lines, plane, extent } of labels) {
+    const style = STYLES[kind]
     const extentPx = extent / scale
-    if (extentPx < MIN_EXTENT_PX) continue
-    const size = Math.max(10, Math.min(22, extentPx * 0.11))
-    ctx.font = `600 ${size}px system-ui, sans-serif`
+    if (extentPx < style.minExtent) continue
+    const size = Math.max(style.minSize, Math.min(style.maxSize, extentPx * style.sizeRatio))
+    ctx.font = `${style.weight} ${size}px system-ui, sans-serif`
+    ctx.letterSpacing = `${style.spacing * size}px` // ignored where unsupported
     ctx.lineWidth = size / 4
-    const halfText = ctx.measureText(text).width / 2 + MARGIN_PX
-    const halfLine = size / 2 + MARGIN_PX
+    ctx.fillStyle = style.ink
+    ctx.strokeStyle = style.halo
+
+    let textWidth = 0
+    for (const line of lines) textWidth = Math.max(textWidth, ctx.measureText(line).width)
+    const halfText = textWidth / 2 + MARGIN_PX
+    const lineStep = size * LINE_HEIGHT
+    const halfBlock = (lines.length * lineStep) / 2 + MARGIN_PX
 
     const images = imagesInRect(plane, center[0] - halfW, center[1] - halfH, center[0] + halfW, center[1] + halfH)
     for (let i = 0; i < images.length; i += 2) {
       const x = width / 2 + (images[i] - center[0]) / scale
       const y = height / 2 - (images[i + 1] - center[1]) / scale
       const left = x - halfText
-      const top = y - halfLine
+      const top = y - halfBlock
       const right = x + halfText
-      const bottom = y + halfLine
+      const bottom = y + halfBlock
 
       let free = true
       for (let j = 0; j < taken.length; j += 4) {
@@ -88,8 +138,12 @@ export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[],
       }
       if (!free) continue
       taken.push(left, top, right, bottom)
-      ctx.strokeText(text, x, y)
-      ctx.fillText(text, x, y)
+      lines.forEach((line, k) => {
+        const lineY = y + (k - (lines.length - 1) / 2) * lineStep
+        ctx.strokeText(line, x, lineY)
+        ctx.fillText(line, x, lineY)
+      })
     }
   }
+  ctx.letterSpacing = '0px'
 }

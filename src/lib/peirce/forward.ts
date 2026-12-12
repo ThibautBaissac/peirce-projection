@@ -6,43 +6,87 @@
 import { K } from './elliptic'
 import type { Vec3 } from './mat3'
 
-type Complex = [number, number]
+// Complex numbers travel as (re, im) scalars and come back through these two slots:
+// this runs for every vertex of every border on each change of orientation.
+let outRe = 0
+let outIm = 0
 
-const mul = (a: Complex, b: Complex): Complex => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
-
-function sqrt(a: Complex): Complex {
-  const r = Math.hypot(a[0], a[1])
-  const im = Math.sqrt((r - a[0]) / 2)
-  return [Math.sqrt((r + a[0]) / 2), a[1] < 0 ? -im : im]
+function sqrt(re: number, im: number): void {
+  const r = Math.sqrt(re * re + im * im)
+  outRe = Math.sqrt(Math.max(0, (r + re) / 2))
+  outIm = Math.sqrt(Math.max(0, (r - re) / 2))
+  if (im < 0) outIm = -outIm
 }
 
-/** Carlson's symmetric integral R_F(x, y, 1) by the duplication theorem. */
-function carlsonRF(x: Complex, y: Complex): Complex {
-  let z: Complex = [1, 0]
-  // Differences between the arguments shrink by 4 per step: 30 steps reach double precision.
-  for (let i = 0; i < 30; i++) {
-    const sx = sqrt(x)
-    const sy = sqrt(y)
-    const sz = sqrt(z)
-    const xy = mul(sx, sy)
-    const yz = mul(sy, sz)
-    const zx = mul(sz, sx)
-    const lr = xy[0] + yz[0] + zx[0]
-    const li = xy[1] + yz[1] + zx[1]
-    x = [(x[0] + lr) / 4, (x[1] + li) / 4]
-    y = [(y[0] + lr) / 4, (y[1] + li) / 4]
-    z = [(z[0] + lr) / 4, (z[1] + li) / 4]
+/** Carlson's symmetric integral R_F(x, y, 1): duplication until the arguments agree, then a series. */
+function carlsonRF(xr: number, xi: number, yr: number, yi: number): void {
+  let zr = 1
+  let zi = 0
+  let ar = 0
+  let ai = 0
+  for (let i = 0; i < 40; i++) {
+    sqrt(xr, xi)
+    const sxr = outRe
+    const sxi = outIm
+    sqrt(yr, yi)
+    const syr = outRe
+    const syi = outIm
+    sqrt(zr, zi)
+    const szr = outRe
+    const szi = outIm
+    const lr = sxr * syr - sxi * syi + syr * szr - syi * szi + szr * sxr - szi * sxi
+    const li = sxr * syi + sxi * syr + syr * szi + syi * szr + szr * sxi + szi * sxr
+    xr = (xr + lr) / 4
+    xi = (xi + li) / 4
+    yr = (yr + lr) / 4
+    yi = (yi + li) / 4
+    zr = (zr + lr) / 4
+    zi = (zi + li) / 4
+    ar = (xr + yr + zr) / 3
+    ai = (xi + yi + zi) / 3
+    const spread = Math.max(
+      Math.abs(xr - ar) + Math.abs(xi - ai),
+      Math.abs(yr - ar) + Math.abs(yi - ai),
+      Math.abs(zr - ar) + Math.abs(zi - ai),
+    )
+    // The series below is accurate to the sixth power of the relative spread.
+    if (spread < 1e-3 * (Math.abs(ar) + Math.abs(ai))) break
   }
-  const s = sqrt([(x[0] + y[0] + z[0]) / 3, (x[1] + y[1] + z[1]) / 3])
-  const n = s[0] * s[0] + s[1] * s[1]
-  return [s[0] / n, -s[1] / n]
+  const a2 = ar * ar + ai * ai
+  // X = 1 - x/A, Y = 1 - y/A, Z = -X - Y
+  const Xr = 1 - (xr * ar + xi * ai) / a2
+  const Xi = -(xi * ar - xr * ai) / a2
+  const Yr = 1 - (yr * ar + yi * ai) / a2
+  const Yi = -(yi * ar - yr * ai) / a2
+  const Zr = -Xr - Yr
+  const Zi = -Xi - Yi
+  const xyr = Xr * Yr - Xi * Yi
+  const xyi = Xr * Yi + Xi * Yr
+  const e2r = xyr - (Zr * Zr - Zi * Zi)
+  const e2i = xyi - 2 * Zr * Zi
+  const e3r = xyr * Zr - xyi * Zi
+  const e3i = xyr * Zi + xyi * Zr
+  const sr = 1 - e2r / 10 + e3r / 14 + (e2r * e2r - e2i * e2i) / 24 - (3 * (e2r * e3r - e2i * e3i)) / 44
+  const si = -e2i / 10 + e3i / 14 + (2 * e2r * e2i) / 24 - (3 * (e2r * e3i + e2i * e3r)) / 44
+  sqrt(ar, ai)
+  const n = outRe * outRe + outIm * outIm
+  const ir = outRe / n
+  const ii = -outIm / n
+  outRe = sr * ir - si * ii
+  outIm = sr * ii + si * ir
 }
 
 /** arccn(z | 1/2) for Re z >= 0. */
-function arccn(z: Complex): Complex {
-  const z2 = mul(z, z)
-  const rf = carlsonRF(z2, [0.5 + 0.5 * z2[0], 0.5 * z2[1]])
-  return mul(sqrt([1 - z2[0], -z2[1]]), rf)
+function arccn(re: number, im: number): void {
+  const z2r = re * re - im * im
+  const z2i = 2 * re * im
+  carlsonRF(z2r, z2i, 0.5 + 0.5 * z2r, 0.5 * z2i)
+  const fr = outRe
+  const fi = outIm
+  sqrt(1 - z2r, -z2i)
+  const wr = outRe * fr - outIm * fi
+  outIm = outRe * fi + outIm * fr
+  outRe = wr
 }
 
 /**
@@ -57,8 +101,51 @@ export function sphereToPlane(v: Vec3): [number, number] {
   // which is a branch cut.
   const re = v[0] / den
   const im = v[1] / den
-  const w = arccn([Math.max(Math.abs(re), 1e-12), re < 0 ? -im : im])
-  return re < 0 ? [2 * K - w[0], -w[1]] : w
+  arccn(Math.max(Math.abs(re), 1e-12), re < 0 ? -im : im)
+  return re < 0 ? [2 * K - outRe, -outIm] : [outRe, outIm]
+}
+
+/**
+ * Projects a polyline (flat unit vectors x0, y0, z0, x1, ...) to a continuous path in the
+ * plane (flat x0, y0, x1, ...). Each vertex takes the image closest to the previous one,
+ * so the path never jumps between copies of the map. `toMapFrame` is the inverse view.
+ */
+export function unwrapLine(vectors: ArrayLike<number>, toMapFrame: ArrayLike<number>): Float64Array {
+  const m = toMapFrame
+  const out = new Float64Array((vectors.length / 3) * 2)
+  let px = 0
+  let py = 0
+  for (let i = 0, o = 0; i < vectors.length; i += 3, o += 2) {
+    const vx = vectors[i]
+    const vy = vectors[i + 1]
+    const vz = vectors[i + 2]
+    let [x, y] = sphereToPlane([
+      m[0] * vx + m[3] * vy + m[6] * vz,
+      m[1] * vx + m[4] * vy + m[7] * vz,
+      m[2] * vx + m[5] * vy + m[8] * vz,
+    ])
+    if (o > 0) {
+      let best = Infinity
+      const wx = x
+      const wy = y
+      for (let sign = 1; sign >= -1; sign -= 2) {
+        // nearest point to the previous vertex in sign·w + lattice (4K, 0), (2K, 2K)
+        const n = Math.round((py - sign * wy) / (2 * K))
+        const cy = sign * wy + 2 * K * n
+        const cx0 = sign * wx + 2 * K * n
+        const cx = cx0 + 4 * K * Math.round((px - cx0) / (4 * K))
+        const d = (cx - px) * (cx - px) + (cy - py) * (cy - py)
+        if (d < best) {
+          best = d
+          x = cx
+          y = cy
+        }
+      }
+    }
+    out[o] = px = x
+    out[o + 1] = py = y
+  }
+  return out
 }
 
 /**

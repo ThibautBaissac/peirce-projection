@@ -1,6 +1,6 @@
 // The shareable part of the map state, serialised in the URL hash:
 //
-//   #c=2.35,48.85,0&f=0.5,0&z=1&l=gen
+//   #c=2.35,48.85,0&f=0.5,0&z=1&l=gebn
 //
 //   c  place at the centre of the square (lon, lat) and roll around it, in degrees
 //   f  position of the frame on the tiling, in square sides (0.5,0 = recto, 0,0.5 = verso)
@@ -18,22 +18,24 @@ export interface SharedView {
   zoom: number
   layers: Layers
   labels: boolean
+  borders: boolean
 }
 
-const LAYER_LETTERS: [keyof Layers | 'labels', string][] = [
+const LAYER_LETTERS: [keyof Layers | 'labels' | 'borders', string][] = [
   ['graticule', 'g'],
   ['equator', 'e'],
   ['seams', 's'],
   ['tissot', 't'],
   ['singular', 'x'],
+  ['borders', 'b'],
   ['labels', 'n'],
 ]
 
 /** Rounds and drops trailing zeros, so that URLs stay short and stable. */
 const round = (v: number, digits: number) => String(Number(v.toFixed(digits)))
 
-export function encodeView({ rotation, center, zoom, layers, labels }: SharedView): string {
-  const flags = { ...layers, labels }
+export function encodeView({ rotation, center, zoom, layers, labels, borders }: SharedView): string {
+  const flags = { ...layers, labels, borders }
   return [
     `c=${anglesFromView(rotation).map((a) => round(a, 4)).join(',')}`,
     `f=${center.map((v) => round(v / (2 * K), 5)).join(',')}`,
@@ -73,6 +75,7 @@ export function decodeView(hash: string): Partial<SharedView> {
       singular: on('singular'),
     }
     view.labels = on('labels')
+    view.borders = on('borders')
   }
   return view
 }

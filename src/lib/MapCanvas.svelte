@@ -1,10 +1,12 @@
 <script lang="ts">
   import { buildCountries, findCountry, type Country } from './geo/countries'
+  import { buildLines, type LineSet } from './geo/lines'
   import { loadWorld } from './geo/world'
   import { K, planeToSphere } from './peirce/elliptic'
   import { apply, multiply, orthonormalize, rotationFromTo, vectorToLonLat } from './peirce/mat3'
-  import { drawBasemap, loadRelief } from './render/basemap'
+  import { drawFlatBasemap, loadRelief } from './render/basemap'
   import { drawLabels, placeLabels } from './render/labels'
+  import { drawLines, projectLines } from './render/lines'
   import { createRenderer, type Renderer } from './render/renderer'
   import { MAX_ZOOM, MIN_ZOOM, map } from './state.svelte'
 
@@ -18,6 +20,13 @@
   let cursor = $state.raw<[number, number] | null>(null)
   let countries = $state.raw<Country[]>([])
   let dragging = $state(false)
+  let coarseLines = $state.raw<LineSet>()
+  let fineLines = $state.raw<LineSet>()
+  /** The orientation once it has stopped changing: detailed lines are only projected for it. */
+  let settledRotation = $state.raw(map.rotation)
+
+  /** Zoom from which the 1:50m lines replace the 1:110m ones. */
+  const FINE_ZOOM = 1.5
 
   /** Plane units per CSS pixel when one square fits the viewport. */
   const fit = $derived((2 * K) / (Math.min(width, height) * 0.92 || 1))
@@ -29,6 +38,16 @@
   ]
   const toMapFrame = (sx: number, sy: number) => planeToSphere(...toPlane(sx, sy))
   const toLonLat = (sx: number, sy: number) => vectorToLonLat(apply(map.rotation, toMapFrame(sx, sy)))
+
+  // Both are lazy: only the one the current frame asks for gets projected.
+  const coarseProjected = $derived(coarseLines && projectLines(coarseLines, map.rotation))
+  const fineProjected = $derived(fineLines && projectLines(fineLines, settledRotation))
+
+  $effect(() => {
+    const rotation = map.rotation
+    const timer = setTimeout(() => (settledRotation = rotation), 150)
+    return () => clearTimeout(timer)
+  })
 
   const labels = $derived(map.labels ? placeLabels(countries, map.rotation) : [])
 
@@ -52,12 +71,14 @@
       return
     }
     const r = renderer
-    Promise.all([loadWorld(), loadRelief()]).then(
-      ([world, relief]) => {
+    Promise.all([loadWorld('50m'), loadWorld('110m'), loadRelief(r.maxTextureSize)]).then(
+      ([world, coarseWorld, relief]) => {
         if (disposed) return
-        r.setBasemap(drawBasemap(world, r.maxTextureSize, relief))
+        r.setBasemap(relief ?? drawFlatBasemap(world, r.maxTextureSize))
         relief?.close()
         countries = buildCountries(world)
+        coarseLines = buildLines(coarseWorld)
+        fineLines = buildLines(world)
         ready = true
       },
       (e: Error) => (error = e.message),
@@ -80,6 +101,10 @@
     if (!ready || !width || !height) return
     const frame = { center: map.center, scale, rotation: map.rotation, layers: $state.snapshot(map.layers) }
     const placed = labels
+    // While the Earth turns, the light 1:110m lines follow every frame; the 1:50m ones
+    // take over once it rests and the zoom makes the difference visible.
+    const detailed = map.zoom >= FINE_ZOOM && settledRotation === map.rotation
+    const lines = map.borders ? (detailed ? fineProjected : coarseProjected) : undefined
     const size = { width, height }
     const id = requestAnimationFrame(() => {
       if (!renderer) return
@@ -89,7 +114,12 @@
         overlay.width = canvas.width
         overlay.height = canvas.height
       }
-      drawLabels(overlay.getContext('2d')!, placed, { center: frame.center, scale: frame.scale, dpr, ...size })
+      const ctx = overlay.getContext('2d')!
+      const view = { center: frame.center, scale: frame.scale, dpr, ...size }
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, overlay.width, overlay.height)
+      if (lines) drawLines(ctx, lines, view)
+      drawLabels(ctx, placed, view)
     })
     return () => cancelAnimationFrame(id)
   })

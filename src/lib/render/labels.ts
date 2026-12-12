@@ -44,11 +44,13 @@ export function placeLabels(countries: Country[], rotation: Mat3): PlacedLabel[]
   })
 }
 
-/** Draws upright labels on every visible image of each country, largest countries first. */
+/**
+ * Draws upright labels over what the context already holds, on every visible image of
+ * each country, largest countries first.
+ */
 export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[], view: LabelView): void {
   const { center, scale, width, height, dpr } = view
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, width, height)
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'

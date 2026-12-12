@@ -31,10 +31,11 @@ describe('URL hash', () => {
     zoom: 1,
     layers: { graticule: true, equator: true, seams: false, tissot: false, singular: false },
     labels: true,
+    borders: true,
   }
 
   it('is short and readable for the default view', () => {
-    expect(encodeView(base)).toBe('c=0,90,-20&f=0.5,0&z=1&l=gen')
+    expect(encodeView(base)).toBe('c=0,90,-20&f=0.5,0&z=1&l=gebn')
   })
 
   it('round-trips a view', () => {
@@ -45,6 +46,7 @@ describe('URL hash', () => {
         zoom: 37.25,
         layers: { graticule: false, equator: true, seams: true, tissot: true, singular: false },
         labels: false,
+        borders: true,
       }
       const decoded = decodeView('#' + encodeView(view))
       expectMatrix(decoded.rotation!, rotation, 5)
@@ -53,6 +55,7 @@ describe('URL hash', () => {
       expect(decoded.zoom).toBe(37.25)
       expect(decoded.layers).toEqual(view.layers)
       expect(decoded.labels).toBe(false)
+      expect(decoded.borders).toBe(true)
     }
   })
 

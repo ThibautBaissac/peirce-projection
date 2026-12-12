@@ -19,6 +19,7 @@ class MapState {
   rotation = $state.raw<Mat3>(NORTH_VIEW)
   mode = $state<Mode>('pan')
   labels = $state(true)
+  borders = $state(true)
   layers = $state<Layers>({ graticule: true, equator: true, seams: false, tissot: false, singular: false })
 
   /** The part of the state worth sharing in a link. */
@@ -29,6 +30,7 @@ class MapState {
       zoom: this.zoom,
       layers: { ...this.layers },
       labels: this.labels,
+      borders: this.borders,
     }
   }
 
@@ -38,6 +40,7 @@ class MapState {
     if (view.zoom) this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom))
     if (view.layers) this.layers = view.layers
     if (view.labels !== undefined) this.labels = view.labels
+    if (view.borders !== undefined) this.borders = view.borders
   }
 
   moveTo(x: number, y: number) {

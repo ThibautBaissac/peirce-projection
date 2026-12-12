@@ -1,9 +1,12 @@
-import worldUrl from 'world-atlas/countries-50m.json?url'
+import coarseUrl from 'world-atlas/countries-110m.json?url'
+import fineUrl from 'world-atlas/countries-50m.json?url'
 import type { World } from './countries'
 
-/** Natural Earth 1:50m countries, fetched as a separate asset rather than inlined in the bundle. */
-export async function loadWorld(): Promise<World> {
-  const response = await fetch(worldUrl)
-  if (!response.ok) throw new Error(`Fond de carte : HTTP ${response.status}`)
+const URLS = { '110m': coarseUrl, '50m': fineUrl }
+
+/** Natural Earth countries, fetched as separate assets rather than inlined in the bundle. */
+export async function loadWorld(resolution: keyof typeof URLS): Promise<World> {
+  const response = await fetch(URLS[resolution])
+  if (!response.ok) throw new Error(`Contours ${resolution} : HTTP ${response.status}`)
   return (await response.json()) as World
 }

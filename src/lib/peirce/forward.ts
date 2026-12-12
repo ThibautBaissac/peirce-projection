@@ -1,7 +1,8 @@
 // Peirce quincuncial, forward direction: point on the sphere -> one of its plane images.
 //
 // w = arccn(z | 1/2) = sqrt(1 - z²) · R_F(z², (1 + z²) / 2, 1), with Carlson's R_F
-// evaluated on complex arguments. Used on the CPU only, to place labels over the shader output.
+// evaluated on complex arguments. Used on the CPU only, to place labels and vector lines over
+// the shader output.
 
 import { K } from './elliptic'
 import type { Vec3 } from './mat3'

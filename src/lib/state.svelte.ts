@@ -6,7 +6,9 @@ import type { SharedView } from './url'
 
 export type Mode = 'pan' | 'rotate'
 
-export const MIN_ZOOM = 1 / 8
+/** About two squares across the viewport's short side: enough to recompose the map as with
+ * two posters, without drowning it in copies. */
+export const MIN_ZOOM = 0.5
 export const MAX_ZOOM = 400
 
 const SQUARE_CENTER: [number, number] = [K, 0]

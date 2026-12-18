@@ -1,5 +1,6 @@
 <script lang="ts">
   import ControlPanel from './lib/ControlPanel.svelte'
+  import Credits from './lib/Credits.svelte'
   import MapCanvas from './lib/MapCanvas.svelte'
   import { map } from './lib/state.svelte'
   import { decodeView, encodeView } from './lib/url'
@@ -25,3 +26,4 @@
 
 <MapCanvas />
 <ControlPanel />
+<Credits />

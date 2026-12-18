@@ -39,7 +39,7 @@
   </div>
 
   <section>
-    <h2>Comme sur papier</h2>
+    <h2>Les deux faces de l'affiche</h2>
     <div class="row">
       {#each FRAMES as [label, show] (label)}
         <button onclick={show}>{label}</button>
@@ -48,7 +48,7 @@
   </section>
 
   <section>
-    <h2>Seulement sur écran : recentrer</h2>
+    <h2>Centrer sur…</h2>
     <div class="row">
       {#each PLACES as [label, lon, lat] (label)}
         <button onclick={() => map.recenterOn(lon, lat, 1)}>{label}</button>

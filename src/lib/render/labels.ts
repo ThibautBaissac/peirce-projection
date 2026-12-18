@@ -1,6 +1,6 @@
 import type { Country } from '../geo/countries'
 import type { Ocean } from '../geo/oceans'
-import { planeToSphere } from '../peirce/elliptic'
+import { K, planeToSphere } from '../peirce/elliptic'
 import { imagesInRect, sphereToPlane } from '../peirce/forward'
 import { apply, dot, transpose, type Mat3, type Vec3 } from '../peirce/mat3'
 
@@ -120,10 +120,39 @@ export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[],
     const lineStep = size * LINE_HEIGHT
     const halfBlock = (lines.length * lineStep) / 2 + MARGIN_PX
 
+    // Two images of this label landing on the same spot (see below) are drawn once.
+    // Genuine repeats, one per square, are at least a square's half-diagonal apart.
+    const minGap = Math.min(Math.max(2 * halfText, 0.6 * extentPx), K / scale)
+    const drawn: number[] = [] // flat [x, y, ...] of this label's own images
+
     const images = imagesInRect(plane, center[0] - halfW, center[1] - halfH, center[0] + halfW, center[1] + halfH)
     for (let i = 0; i < images.length; i += 2) {
-      const x = width / 2 + (images[i] - center[0]) / scale
-      const y = height / 2 - (images[i + 1] - center[1]) / scale
+      let px = images[i]
+      let py = images[i + 1]
+      // Around a singular point (edge midpoints: (0, 0) and (K, K) modulo 2K) the map shows a
+      // place twice, the two halves meeting there. A feature large enough to reach it reads
+      // as a single shape: name it once, at the point itself.
+      const ax = Math.round(px / (2 * K)) * 2 * K
+      const ay = Math.round(py / (2 * K)) * 2 * K
+      const bx = K + Math.round((px - K) / (2 * K)) * 2 * K
+      const by = K + Math.round((py - K) / (2 * K)) * 2 * K
+      const nearA = Math.hypot(px - ax, py - ay) <= Math.hypot(px - bx, py - by)
+      const sx = nearA ? ax : bx
+      const sy = nearA ? ay : by
+      if (Math.hypot(px - sx, py - sy) < 0.5 * extent) {
+        px = sx
+        py = sy
+      }
+      const x = width / 2 + (px - center[0]) / scale
+      const y = height / 2 - (py - center[1]) / scale
+      let repeated = false
+      for (let j = 0; j < drawn.length; j += 2) {
+        if (Math.hypot(x - drawn[j], y - drawn[j + 1]) < minGap) {
+          repeated = true
+          break
+        }
+      }
+      if (repeated) continue
       const left = x - halfText
       const top = y - halfBlock
       const right = x + halfText
@@ -138,6 +167,7 @@ export function drawLabels(ctx: CanvasRenderingContext2D, labels: PlacedLabel[],
       }
       if (!free) continue
       taken.push(left, top, right, bottom)
+      drawn.push(x, y)
       lines.forEach((line, k) => {
         const lineY = y + (k - (lines.length - 1) / 2) * lineStep
         ctx.strokeText(line, x, lineY)
